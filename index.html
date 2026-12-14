@@ -189,7 +189,9 @@
     [hidden]{display:none!important}
     #entrar{max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:6px}
     #entrar button{margin-top:12px}
-    #msg{text-align:center;color:var(--red);font-weight:600}
+    #msg{text-align:center;color:var(--red);font-weight:600}#msg:empty{margin:0}
+    .wrap{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:0 8px 30px rgba(15,23,42,.08)}
+    @media (max-width:600px){body{padding:12px 16px 24px}.wrap{padding:14px}}
     .ranhura.cheia{font-size:12px}
     .ranhura .texto{word-break:break-all}
       .ver-passe{display:flex;gap:6px}.ver-passe input{flex:1;min-width:0}.ver-passe button{font:inherit;font-size:13px;border:1.5px solid #cbd5e1;border-radius:9px;background:#fff;color:inherit;cursor:pointer;min-width:78px;margin:0!important}
@@ -201,10 +203,11 @@
  <label class="campo" for="email">Email</label><input class="entrada" id="email" type="email" autocomplete="username" required>
  <label class="campo" for="passe">Palavra-passe</label><input class="entrada" id="passe" type="password" autocomplete="current-password" required>
  <button class="btn principal">Entrar</button>
+ <p id="msg" role="status"></p>
 </form>
 <div id="painel" hidden>
   <div class="wrap">
-    <h1>Criar licença</h1>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h1>Criar licença</h1><button class="btn suave" id="btnSair" type="button">Terminar sessão</button></div>
     <p class="sub">Escreva o ID do utilizador, escolha se a licença dura um ano letivo ou é permanente e crie a chave.</p>
 
     <div class="layout">
@@ -322,7 +325,6 @@
   </div>
 
 </div>
-<p id="msg" role="status"></p>
 <script>
 // preencher com os dados do projeto para o login pedir só email e palavra-passe
 const LIGACAO = { url: 'https://ygqtghrapflwpjjzblfk.supabase.co', anon: 'sb_publishable_miCA0xT0YYhveEy2IQ9bSw_pd-T3wPq' };
@@ -352,10 +354,33 @@ $('entrar').onsubmit = async e => {
     if (!s.length) throw new Error('Esta conta não é de administrador.');
     chave = await crypto.subtle.importKey('pkcs8', bytes(s[0].valor), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     for (const c of ['email']) try { localStorage.setItem(c, $(c).value.trim()); } catch {}
-    $('entrar').hidden = true; $('painel').hidden = false; $('passe').value = ''; $('msg').textContent = '';
-    await carregar(); setInterval(carregar, 20000);
+    $('entrar').hidden = true; $('painel').hidden = false; document.querySelector('.wrap').prepend($('msg')); $('passe').value = ''; $('msg').textContent = '';
+    vigiar(); await carregar(); setInterval(carregar, 20000);
   } catch (e) { $('msg').textContent = e.message; }
 };
+
+// ---- sessão ----
+const INACTIVO = 5 * 60 * 1000;   // 5 minutos sem mexer
+let ultimo = 0, aSair = false;
+async function sair(porInactividade) {
+  if (aSair) return;
+  aSair = true; $('painel').hidden = true;
+  try { if (porInactividade) sessionStorage.setItem('inactivo', '1'); } catch {}
+  try { await fetch(base + '/auth/v1/logout', { method: 'POST', headers: { apikey: anon, authorization: 'Bearer ' + token }, keepalive: true, signal: AbortSignal.timeout(3000) }); } catch {}
+  location.reload();   // apaga da memória a sessão, a chave privada e os dados
+}
+function actividade() {
+  if (Date.now() - ultimo >= INACTIVO) sair(true); else ultimo = Date.now();
+}
+function vigiar() {
+  ultimo = Date.now();
+  for (const e of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll']) addEventListener(e, actividade, { capture: true, passive: true });
+  const confirmar = () => { if (Date.now() - ultimo >= INACTIVO) sair(true); };
+  setInterval(confirmar, 1000);
+  document.addEventListener('visibilitychange', confirmar);
+}
+$('btnSair').onclick = () => sair(false);
+try { if (sessionStorage.getItem('inactivo')) { sessionStorage.removeItem('inactivo'); $('msg').textContent = 'Sessão terminada por 5 minutos sem actividade.'; } } catch {}
 
 // ---- dados ----
 const meioDia = d => { const x = new Date(d); x.setHours(12, 0, 0, 0); return x; };
