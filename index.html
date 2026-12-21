@@ -179,6 +179,7 @@
       .historico th,.historico td{padding-left:6px;padding-right:6px}
     }
 
+    .estado-chip.por_activar{background:var(--blue-soft);color:var(--blue)}
     .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
     @media (prefers-reduced-motion:no-preference){
       .ranhura.cheia{animation:encaixa .28s ease-out}
@@ -208,7 +209,7 @@
 <div id="painel" hidden>
   <div class="wrap">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h1>Criar licença</h1><button class="btn suave" id="btnSair" type="button">Terminar sessão</button></div>
-    <p class="sub">Escreva o ID do utilizador, escolha se a licença dura um ano letivo ou é permanente e crie a chave.</p>
+    <p class="sub">Escolha o ID do utilizador, a duração (um ano completo ou permanente) e crie a chave.</p>
 
     <div class="layout">
       <form class="painel" id="form" novalidate autocomplete="off">
@@ -234,19 +235,13 @@
           <legend>Duração</legend>
           <div class="opcoes">
             <div class="opcao">
-              <input type="radio" name="duracao" id="durAno" value="ano-letivo" checked>
-              <label for="durAno"><strong>Um ano letivo</strong><span>Termina na data que escolher.</span></label>
+              <input type="radio" name="duracao" id="durAno" value="ano-completo" checked>
+              <label for="durAno"><strong>Um ano completo</strong><span>365 dias, a contar da ativação no computador do utilizador.</span></label>
             </div>
             <div class="opcao">
               <input type="radio" name="duracao" id="durPerm" value="permanente">
               <label for="durPerm"><strong>Permanente</strong><span>Nunca expira.</span></label>
             </div>
-          </div>
-          <div class="fim-data" id="blocoFim">
-            <label class="campo" for="dataFim">A licença termina em
-              <span class="dica">Ajuste ao fim do ano letivo da escola.</span>
-            </label>
-            <input class="entrada" id="dataFim" name="dataFim" type="date">
           </div>
         </fieldset>
 
@@ -261,10 +256,10 @@
           <h2>Licença a criar</h2>
           <div class="bilhete-id vazio" id="bId">—</div>
           <dl class="linhas">
-            <div><dt>Tipo</dt><dd><span class="tipo-chip" id="bTipo">Ano letivo</span></dd></div>
-            <div><dt>Começa em</dt><dd id="bInicio">—</dd></div>
-            <div><dt>Termina em</dt><dd id="bFim">—</dd></div>
-            <div><dt>Duração</dt><dd id="bDuracao">—</dd></div>
+            <div><dt>Tipo</dt><dd><span class="tipo-chip" id="bTipo">Um ano completo</span></dd></div>
+            <div><dt>Duração</dt><dd id="bDuracao">365 dias</dd></div>
+            <div><dt>Começa em</dt><dd>Quando o utilizador a ativar</dd></div>
+            <div><dt>Estado atual</dt><dd id="bEstado">—</dd></div>
           </dl>
           <div class="restam" id="bRestam"></div>
         </div>
@@ -331,6 +326,8 @@ const LIGACAO = { url: 'https://ygqtghrapflwpjjzblfk.supabase.co', anon: 'sb_pub
 const $ = id => document.getElementById(id);
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64url = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// Duração: um ano completo = 365 dias (conta a partir da ativação no computador); permanente = 36500 dias (100 anos)
+const DIAS_ANO = 365, DIAS_PERM = 36500;
 let chave = null, base = '', anon = '', token = '', linhas = [], filtro = 'todos';
 for (const c of ['email']) try { $(c).value = localStorage.getItem(c) || ''; } catch {}
 
@@ -351,7 +348,7 @@ $('entrar').onsubmit = async e => {
     if (!base || !anon) throw new Error('Esta página ainda não está ligada ao servidor.');
     token = (await api('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('passe').value }) })).access_token;
     const s = await api('/rest/v1/segredos?select=valor&nome=eq.assinatura');
-    if (!s.length) throw new Error('Esta conta não é de administrador.');
+    if (!s.length) throw new Error('Esta conta não é de administrador, ou a chave de assinatura ainda não foi guardada (SQL 7).');
     chave = await crypto.subtle.importKey('pkcs8', bytes(s[0].valor), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     for (const c of ['email']) try { localStorage.setItem(c, $(c).value.trim()); } catch {}
     $('entrar').hidden = true; $('painel').hidden = false; document.querySelector('.wrap').prepend($('msg')); $('passe').value = ''; $('msg').textContent = '';
@@ -383,23 +380,21 @@ $('btnSair').onclick = () => sair(false);
 try { if (sessionStorage.getItem('inactivo')) { sessionStorage.removeItem('inactivo'); $('msg').textContent = 'Sessão terminada por 5 minutos sem actividade.'; } } catch {}
 
 // ---- dados ----
-const meioDia = d => { const x = new Date(d); x.setHours(12, 0, 0, 0); return x; };
 const data = t => t ? new Date(t).toLocaleDateString('pt-PT') : '—';
-const conteudo = l => { try { return JSON.parse(atob(l.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return {}; } };
-const estadoDe = p => p.suspensa ? 'suspensa' : !p.licenca ? 'pendente' : (conteudo(p.licenca).ate ?? Infinity) <= Date.now() ? 'expirada' : 'ativa';
-const permanente = p => !!p.licenca && conteudo(p.licenca).ate === null;
-const duracao = (de, ate) => { if (ate === null) return 'Permanente'; const d = Math.round((ate - (de || Date.now())) / 864e5); return d < 60 ? d + ' dias' : Math.round(d / 30.4) + ' meses'; };
+const ETIQUETA = { ativa: 'Ativa', suspensa: 'Suspensa', expirada: 'Expirada', pendente: 'Pendente', por_activar: 'Por ativar' };
+const duracao = p => p.tipo === 'permanente' ? 'Permanente' : p.dias ? p.dias + ' dias' : '—';
+const descEstado = p => !p.tem_licenca ? (p.suspensa ? 'Suspensa' : 'Sem licença') : ETIQUETA[p.estado] + (p.tipo === 'periodica' && p.termina_em ? ' · até ' + data(p.termina_em) : '');
 
 async function carregar() {
   try {
-    linhas = await api('/rest/v1/pedidos?select=id,nome,licenca,suspensa,pedido_em&order=pedido_em.desc');
+    linhas = await api('/rest/v1/licencas_estado?select=id,nome,pedido_em,suspensa,tem_licenca,tipo,dias,activada_em,termina_em,estado&order=pedido_em.desc');
     $('msg').textContent = '';
     desenhar(); reconhecer();
-  } catch (e) { $('msg').textContent = e.message; }
+  } catch (e) { $('msg').textContent = /licencas_estado|404/.test(e.message) ? 'Execute o SQL 12 no Supabase (estado das licenças).' : e.message; }
 }
 function el(nome, texto, classe) { const x = document.createElement(nome); if (texto) x.textContent = texto; if (classe) x.className = classe; return x; }
 function desenhar() {
-  const pendentes = linhas.filter(p => !p.licenca && !p.suspensa), procura = $('pesquisaCorreios').value.trim();
+  const pendentes = linhas.filter(p => !p.tem_licenca && !p.suspensa), procura = $('pesquisaCorreios').value.trim();
   $('contadorCorreios').textContent = pendentes.length;
   $('idsRecebidos').replaceChildren(...pendentes.filter(p => p.id.includes(procura)).map(p => {
     const b = el('button', '', 'id-recebido'); b.type = 'button';
@@ -409,25 +404,26 @@ function desenhar() {
   }));
   if (!pendentes.length) $('idsRecebidos').append(el('div', 'Não há pedidos à espera.', 'lista-vazia'));
 
-  const feitas = linhas.filter(p => p.licenca || p.suspensa);
-  const testes = { todos: () => true, ativa: p => estadoDe(p) === 'ativa', suspensa: p => p.suspensa, periodica: p => p.licenca && !permanente(p), permanente };
+  const feitas = linhas.filter(p => p.tem_licenca || p.suspensa);
+  const testes = { todos: () => true, ativa: p => p.estado === 'ativa', suspensa: p => p.suspensa, periodica: p => p.tem_licenca && p.tipo === 'periodica', permanente: p => p.tipo === 'permanente' };
   for (const [f, id] of [['todos', 'Todos'], ['ativa', 'Ativas'], ['suspensa', 'Suspensas'], ['periodica', 'Periodicas'], ['permanente', 'Permanentes']]) $('historicoTotal' + id).textContent = feitas.filter(testes[f]).length;
   const t = $('pesquisaHistorico').value.trim().toLowerCase();
   const visiveis = feitas.filter(testes[filtro]).filter(p => (p.id + ' ' + p.nome).toLowerCase().includes(t));
   $('historicoVazio').hidden = visiveis.length > 0;
   $('historicoLicencas').replaceChildren(...visiveis.map(p => {
-    const tr = el('tr'), c = p.licenca ? conteudo(p.licenca) : {}, td = el('td'), acoes = el('div', '', 'acoes-historico');
-    td.append(el('span', p.id, permanente(p) ? 'id-curto permanente' : 'id-curto'), el('br'), el('small', p.nome), acoes);
+    const tr = el('tr'), td = el('td'), acoes = el('div', '', 'acoes-historico');
+    td.append(el('span', p.id, p.tipo === 'permanente' ? 'id-curto permanente' : 'id-curto'), el('br'), el('small', p.nome), acoes);
     const botao = (texto, classe, fn) => {
       const b = el('button', texto, 'acao-mini ' + classe); b.type = 'button';
       b.onclick = async () => { b.disabled = true; try { await fn(); await carregar(); } catch (e) { $('msg').textContent = e.message; b.disabled = false; } };
       acoes.append(b);
     };
-    botao('Renovar', 'renovar', async () => { $('idProfessor').value = p.id; limparChave(); $('idProfessor').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    botao('Renovar', 'renovar', async () => { $('idProfessor').value = p.id; limparChave(); reconhecer(); $('idProfessor').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
     botao(p.suspensa ? 'Reativar' : 'Suspender', 'suspender', () => mudar(p.id, 'PATCH', { suspensa: !p.suspensa }));
     botao('Eliminar', 'eliminar', async () => { if (confirm('Eliminar o registo de ' + p.nome + '? Para bloquear o programa use Suspender.')) await mudar(p.id, 'DELETE'); });
-    const estado = el('td'); estado.append(el('span', { ativa: 'Ativa', suspensa: 'Suspensa', expirada: 'Expirada', pendente: 'Pendente' }[estadoDe(p)], 'estado-chip ' + estadoDe(p)));
-    tr.append(td, el('td', !p.licenca ? '—' : permanente(p) ? 'Permanente' : 'Periódica'), el('td', p.licenca ? duracao(c.de, c.ate) : '—'), estado);
+    const estado = el('td'); estado.append(el('span', ETIQUETA[p.estado], 'estado-chip ' + p.estado));
+    if (p.tipo === 'periodica' && p.termina_em) estado.append(el('br'), el('small', 'até ' + data(p.termina_em)));
+    tr.append(td, el('td', !p.tem_licenca ? '—' : p.tipo === 'permanente' ? 'Permanente' : 'Periódica'), el('td', p.tem_licenca ? duracao(p) : '—'), estado);
     return tr;
   }));
 }
@@ -435,7 +431,6 @@ function desenhar() {
 // ---- formulário e bilhete ----
 const tipo = () => document.querySelector('[name=duracao]:checked').value;
 const escolhido = () => linhas.find(p => p.id === $('idProfessor').value);
-const fim = () => tipo() === 'permanente' ? null : $('dataFim').value ? meioDia($('dataFim').value + 'T12:00:00').getTime() : NaN;
 function limparChave() {
   $('ranhura').classList.remove('cheia'); $('chaveTexto').textContent = 'A chave aparece aqui depois de criar';
   $('btnCopiar').hidden = $('avisoPrevia').hidden = true;
@@ -445,42 +440,33 @@ function reconhecer() {
   $('estadoId').className = 'estado-id' + (p ? ' ok' : v.length === 10 ? ' erro' : '');
   $('estadoIdTexto').textContent = p ? 'ID reconhecido.' : v.length === 10 ? 'Não há nenhum pedido com este ID.' : 'Escreva os 10 dígitos do ID ou escolha um nos Correios.';
   $('reconhecido').hidden = !p;
-  if (p) {
-    $('recNome').textContent = p.nome; $('recEscola').textContent = data(p.pedido_em);
-    $('recLicenca').textContent = !p.licenca ? (p.suspensa ? 'Suspensa' : 'Sem licença') : permanente(p) ? 'Permanente' : 'Até ' + data(conteudo(p.licenca).ate);
-  }
+  if (p) { $('recNome').textContent = p.nome; $('recEscola').textContent = data(p.pedido_em); $('recLicenca').textContent = descEstado(p); }
   bilhete();
 }
 function bilhete() {
-  const p = escolhido(), ate = fim(), perm = ate === null, hoje = meioDia(Date.now()).getTime(), valido = perm || ate > hoje;
-  $('blocoFim').hidden = perm;
+  const p = escolhido(), perm = tipo() === 'permanente';
   $('bId').textContent = p ? p.id : '—';
   $('bId').className = 'bilhete-id' + (!p ? ' vazio' : perm ? ' permanente' : '');
-  $('bTipo').textContent = perm ? 'Permanente' : 'Ano letivo';
+  $('bTipo').textContent = perm ? 'Permanente' : 'Um ano completo';
   $('bTipo').className = 'tipo-chip' + (perm ? ' perm' : '');
-  $('bInicio').textContent = data(hoje);
-  $('bFim').textContent = perm ? 'Sem data de fim' : valido ? data(ate) : 'Data inválida';
-  const dias = Math.round((ate - hoje) / 864e5);
-  $('bDuracao').textContent = perm ? 'Para sempre' : valido ? duracao(hoje, ate) : '—';
-  $('bRestam').replaceChildren(...(!perm && valido ? ['Restam ', el('b', String(dias)), dias === 1 ? ' dia' : ' dias'] : []));
-  $('btnCriar').disabled = !(p && valido);
-}
-function predefinir() {
-  const h = new Date(), ano = h.getMonth() >= 8 ? h.getFullYear() + 1 : h.getFullYear();   // ano letivo: termina a 31 de agosto
-  $('dataFim').min = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-  $('dataFim').value = ano + '-08-31';
+  $('bDuracao').textContent = perm ? 'Para sempre' : DIAS_ANO + ' dias';
+  $('bEstado').textContent = p ? descEstado(p) : '—';
+  $('bRestam').replaceChildren();
+  $('btnCriar').disabled = !p;
 }
 $('idProfessor').oninput = () => { limparChave(); reconhecer(); };
 for (const r of document.querySelectorAll('[name=duracao]')) r.onchange = () => { limparChave(); bilhete(); };
-$('dataFim').oninput = () => { limparChave(); bilhete(); };
-$('btnLimpar').onclick = () => { $('form').reset(); predefinir(); limparChave(); reconhecer(); };
+$('btnLimpar').onclick = () => { $('form').reset(); limparChave(); reconhecer(); };
 $('form').onsubmit = async e => {
   e.preventDefault();
   const p = escolhido(); if (!p || $('btnCriar').disabled) return;
+  if (p.estado === 'ativa' && !confirm('Este ID já tem uma licença ativa. Criar uma nova e substituir a atual?')) return;
   $('btnCriar').disabled = true; $('btnCriar').classList.add('processando'); $('btnCriar').textContent = 'A enviar licença…';
   try {
-    const corpo = new TextEncoder().encode(JSON.stringify({ id: p.id, de: Date.now(), ate: fim() }));
-    const licenca = b64url(corpo) + '.' + b64url(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, chave, corpo));
+    // formato que o programa valida: AIO1.<corpo>.<assinatura>, corpo = { v:1, id, dias, emitida (ms) }
+    // os dias contam a partir da ativação no computador do utilizador
+    const corpo = new TextEncoder().encode(JSON.stringify({ v: 1, id: p.id, dias: tipo() === 'permanente' ? DIAS_PERM : DIAS_ANO, emitida: Date.now() }));
+    const licenca = 'AIO1.' + b64url(corpo) + '.' + b64url(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, chave, corpo));
     await mudar(p.id, 'PATCH', { licenca, suspensa: false });
     $('chaveTexto').textContent = licenca; $('ranhura').classList.add('cheia'); $('btnCopiar').hidden = false;
     $('avisoPrevia').textContent = 'Licença gravada. O programa do utilizador ativa-a sozinho.'; $('avisoPrevia').hidden = false;
@@ -498,7 +484,7 @@ for (const b of document.querySelectorAll('.filtro-historico')) b.onclick = () =
 };
 $('pesquisaCorreios').oninput = $('pesquisaHistorico').oninput = desenhar;
 $('btnAtualizarCorreios').onclick = carregar;
-predefinir(); reconhecer();
+reconhecer();
 // botão "Mostrar / Ocultar" em cada campo de palavra-passe
 for (const campo of document.querySelectorAll('input[type=password]')) {
   const caixa = document.createElement('div'), b = document.createElement('button');
