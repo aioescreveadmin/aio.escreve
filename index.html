@@ -317,6 +317,30 @@
         <div class="lista-vazia" id="historicoVazio">Ainda não existem licenças no histórico.</div>
       </section>
     </div>
+
+    <section class="lista-painel" aria-labelledby="tituloAtualiza" style="margin-top:20px">
+      <div class="lista-cabecalho">
+        <div>
+          <h2 id="tituloAtualiza">Atualização obrigatória</h2>
+          <p>Todos os módulos do aio.OFFICE (Escrever, Folhas, Slides e PDF) mostram esta janela quando a versão for superior à instalada.</p>
+        </div>
+      </div>
+      <form id="formAtualiza" novalidate autocomplete="off" style="display:grid;gap:10px;padding:0 4px 8px">
+        <label class="campo" for="atVersao">Versão (ex.: 1.4.2)</label>
+        <input class="entrada" id="atVersao" inputmode="decimal" spellcheck="false" maxlength="20">
+        <label class="campo" for="atLink">Link de download (https://…)</label>
+        <input class="entrada" id="atLink" type="url" spellcheck="false">
+        <label class="campo" for="atNotas">Novidades (uma por linha)</label>
+        <textarea class="entrada" id="atNotas" rows="3"></textarea>
+        <div class="acoes"><button class="btn principal" id="btnAtualiza" type="submit">Publicar atualização</button></div>
+        <p id="msgAtualiza" role="status"></p>
+      </form>
+      <table class="historico">
+        <thead><tr><th>Versão</th><th>Link</th><th>Estado</th></tr></thead>
+        <tbody id="listaAtualiza"></tbody>
+      </table>
+      <div class="lista-vazia" id="vazioAtualiza">Ainda não há atualizações publicadas.</div>
+    </section>
   </div>
 
 </div>
@@ -352,7 +376,7 @@ $('entrar').onsubmit = async e => {
     chave = await crypto.subtle.importKey('pkcs8', bytes(s[0].valor), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     for (const c of ['email']) try { localStorage.setItem(c, $(c).value.trim()); } catch {}
     $('entrar').hidden = true; $('painel').hidden = false; document.querySelector('.wrap').prepend($('msg')); $('passe').value = ''; $('msg').textContent = '';
-    vigiar(); await carregar(); setInterval(carregar, 20000);
+    vigiar(); await carregar(); carregarAtualiza(); setInterval(carregar, 20000);
   } catch (e) { $('msg').textContent = e.message; }
 };
 
@@ -485,6 +509,41 @@ for (const b of document.querySelectorAll('.filtro-historico')) b.onclick = () =
 $('pesquisaCorreios').oninput = $('pesquisaHistorico').oninput = desenhar;
 $('btnAtualizarCorreios').onclick = carregar;
 reconhecer();
+
+// ---- atualização obrigatória ----
+async function carregarAtualiza() {
+  try {
+    const l = await api('/rest/v1/atualizacoes?select=id,versao,url_download,notas,ativo,criado_em&order=criado_em.desc&limit=20');
+    $('vazioAtualiza').hidden = l.length > 0;
+    $('listaAtualiza').replaceChildren(...l.map(u => {
+      const tr = el('tr'), td = el('td'), acoes = el('div', '', 'acoes-historico');
+      td.append(el('span', u.versao, 'id-curto'), el('br'), el('small', data(u.criado_em)), acoes);
+      const b = el('button', u.ativo ? 'Desligar' : 'Ligar', 'acao-mini suspender'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; try { await api('/rest/v1/atualizacoes?id=eq.' + u.id, { method: 'PATCH', body: JSON.stringify({ ativo: !u.ativo }) }); await carregarAtualiza(); } catch (e) { $('msgAtualiza').textContent = e.message; b.disabled = false; } };
+      const x = el('button', 'Eliminar', 'acao-mini eliminar'); x.type = 'button';
+      x.onclick = async () => { if (!confirm('Eliminar a atualização ' + u.versao + '?')) return; try { await api('/rest/v1/atualizacoes?id=eq.' + u.id, { method: 'DELETE' }); await carregarAtualiza(); } catch (e) { $('msgAtualiza').textContent = e.message; } };
+      acoes.append(b, x);
+      const a = el('a', u.url_download, ''); a.href = u.url_download; a.target = '_blank'; a.rel = 'noopener';
+      const link = el('td'); link.append(a);
+      const est = el('td'); est.append(el('span', u.ativo ? 'Ativa' : 'Desligada', 'estado-chip ' + (u.ativo ? 'ativa' : 'expirada')));
+      tr.append(td, link, est);
+      return tr;
+    }));
+  } catch (e) { $('msgAtualiza').textContent = /atualizacoes|404/.test(e.message) ? 'Execute os SQL 11 e 14 no Supabase.' : e.message; }
+}
+$('formAtualiza').onsubmit = async e => {
+  e.preventDefault();
+  const versao = $('atVersao').value.trim(), url = $('atLink').value.trim(), notas = $('atNotas').value.split('\n').map(n => n.trim()).filter(Boolean);
+  if (!/^[0-9]+(\.[0-9]+)*$/.test(versao)) { $('msgAtualiza').textContent = 'Versão inválida: use só números e pontos, por exemplo 1.4.2.'; return; }
+  if (!/^https:\/\//i.test(url)) { $('msgAtualiza').textContent = 'O link tem de começar por https://'; return; }
+  $('btnAtualiza').disabled = true; $('msgAtualiza').textContent = 'A publicar…';
+  try {
+    await api('/rest/v1/atualizacoes', { method: 'POST', body: JSON.stringify({ versao, url_download: url, notas, ativo: true }) });
+    $('formAtualiza').reset(); $('msgAtualiza').textContent = 'Atualização ' + versao + ' publicada. Os programas mostram a janela ao abrir.';
+    await carregarAtualiza();
+  } catch (erro) { $('msgAtualiza').textContent = erro.message; }
+  $('btnAtualiza').disabled = false;
+};
 // botão "Mostrar / Ocultar" em cada campo de palavra-passe
 for (const campo of document.querySelectorAll('input[type=password]')) {
   const caixa = document.createElement('div'), b = document.createElement('button');
